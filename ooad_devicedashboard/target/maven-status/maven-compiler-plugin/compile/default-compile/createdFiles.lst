@@ -1,4 +1,5 @@
 com/dashboard/domain/LogEntry.class
+com/dashboard/ui/StatusForm$1.class
 com/dashboard/domain/DeviceState.class
 com/dashboard/persistence/SqliteDatabase$SqlWork.class
 com/dashboard/gateway/BluetoothGateway.class

@@ -33,7 +33,8 @@ public class AppTest {
     public void thresholdsAndSignalSmoothingUseConfiguredBounds() {
         RssiThresholds thresholds = new RssiThresholds(-55, -75);
         assertEquals(PresenceState.PRESENT, thresholds.compare(-50));
-        assertEquals(PresenceState.AWAY, thresholds.compare(-60));
+        assertEquals(PresenceState.TRANSITIONING, thresholds.compare(-60));
+        assertEquals(PresenceState.AWAY, thresholds.compare(-80));
         assertTrue(thresholds.isBelowCritical(-80));
         assertFalse(thresholds.isBelowCritical(-70));
         assertFalse(thresholds.validate(-75, -55));
@@ -144,6 +145,113 @@ public class AppTest {
             assertFalse(monitor.isActive());
             assertEquals(com.dashboard.domain.ServiceStatus.STOPPED,
                     service.getDeviceState().getStatus());
+        }
+    }
+
+    @Test
+    public void serviceUsesSmoothedRssiAndStopsAllDeviceAutomation() {
+        try (SqliteDatabase database = new SqliteDatabase("jdbc:sqlite::memory:")) {
+            SettingsRepository settings = new SettingsRepository(database);
+            LogRepository logs = new LogRepository(database);
+            OSGateway osGateway = new OSGateway();
+            BluetoothGateway bluetooth = new BluetoothGateway();
+            RssiMonitor monitor = new RssiMonitor(settings, osGateway);
+            MicrophoneController microphone = new MicrophoneController(settings, osGateway, logs);
+            assertTrue(microphone.setAwayMicrophone(osGateway.listMicrophones().get(1)));
+            ServiceController service = new ServiceController(bluetooth, monitor,
+                    new AutomationController(logs),
+                    new AutoLockController(settings, osGateway, logs),
+                    new WebcamController(settings, osGateway, logs),
+                    microphone,
+                    new AudioRouter(settings, osGateway, logs));
+
+            service.startService();
+            for (int i = 0; i < 8; i++) {
+                bluetooth.onRssiUpdate(-60);
+            }
+            assertEquals(PresenceState.TRANSITIONING, monitor.getPresence());
+            assertEquals("Микрофон компьютера",
+                    osGateway.requestDeviceStates().getMicrophoneInput());
+
+            for (int i = 0; i < 8; i++) {
+                bluetooth.onRssiUpdate(-80);
+            }
+            assertEquals(PresenceState.AWAY, monitor.getPresence());
+            assertEquals("Микрофон гарнитуры",
+                    osGateway.requestDeviceStates().getMicrophoneInput());
+            assertEquals("Беспроводная гарнитура",
+                    osGateway.requestDeviceStates().getAudioOutput());
+
+            for (int i = 0; i < 8; i++) {
+                bluetooth.onRssiUpdate(-60);
+            }
+            assertEquals(PresenceState.TRANSITIONING, monitor.getPresence());
+            assertEquals("Микрофон гарнитуры",
+                    osGateway.requestDeviceStates().getMicrophoneInput());
+            assertEquals("Беспроводная гарнитура",
+                    osGateway.requestDeviceStates().getAudioOutput());
+
+            for (int i = 0; i < 8; i++) {
+                bluetooth.onRssiUpdate(-50);
+            }
+            assertEquals(PresenceState.PRESENT, monitor.getPresence());
+            assertEquals("Микрофон компьютера",
+                    osGateway.requestDeviceStates().getMicrophoneInput());
+            assertEquals("Динамики компьютера",
+                    osGateway.requestDeviceStates().getAudioOutput());
+
+            for (int i = 0; i < 8; i++) {
+                bluetooth.onRssiUpdate(-80);
+            }
+            assertEquals(PresenceState.AWAY, monitor.getPresence());
+            service.stopService();
+            bluetooth.onRssiUpdate(-45);
+            assertEquals("Микрофон гарнитуры",
+                    osGateway.requestDeviceStates().getMicrophoneInput());
+            assertEquals("Беспроводная гарнитура",
+                    osGateway.requestDeviceStates().getAudioOutput());
+        }
+    }
+
+    @Test
+    public void rssiAdjustmentChangesOnlySubsequentIncomingSamples() {
+        try (SqliteDatabase database = new SqliteDatabase("jdbc:sqlite::memory:")) {
+            SettingsRepository settings = new SettingsRepository(database);
+            LogRepository logs = new LogRepository(database);
+            OSGateway osGateway = new OSGateway();
+            BluetoothGateway bluetooth = new BluetoothGateway() {
+                @Override
+                public synchronized void start() {
+                }
+
+                @Override
+                public void stop() {
+                }
+            };
+            RssiMonitor monitor = new RssiMonitor(settings, osGateway);
+            ServiceController service = new ServiceController(bluetooth, monitor,
+                    new AutomationController(logs),
+                    new AutoLockController(settings, osGateway, logs),
+                    new WebcamController(settings, osGateway, logs),
+                    new MicrophoneController(settings, osGateway, logs),
+                    new AudioRouter(settings, osGateway, logs));
+
+            service.startService();
+            bluetooth.onRssiUpdate(-55);
+            assertEquals(-55, monitor.getLatestRssi());
+
+            service.setRssiAdjustmentDb(-20);
+            assertEquals(-55, monitor.getLatestRssi());
+
+            bluetooth.onRssiUpdate(-55);
+            assertEquals(-75, monitor.getLatestRssi());
+
+            service.setRssiAdjustmentDb(0);
+            bluetooth.onRssiUpdate(-55);
+            assertEquals(-55, monitor.getLatestRssi());
+
+            assertThrows(IllegalArgumentException.class, () -> service.setRssiAdjustmentDb(-31));
+            service.stopService();
         }
     }
 }

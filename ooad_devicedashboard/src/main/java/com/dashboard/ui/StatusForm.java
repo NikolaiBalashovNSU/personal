@@ -1,19 +1,19 @@
 package com.dashboard.ui;
 
-import com.dashboard.control.ServiceController;
-import com.dashboard.control.StatusController;
-import com.dashboard.domain.DeviceSnapshot;
-import com.dashboard.domain.ServiceStatus;
-import com.dashboard.gateway.BluetoothGateway;
-import com.dashboard.gateway.SimpleJavaBluetoothGateway;
+import java.awt.BorderLayout;
+import java.awt.GridLayout;
 
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSlider;
 import javax.swing.Timer;
-import java.awt.BorderLayout;
-import java.awt.GridLayout;
+
+import com.dashboard.control.ServiceController;
+import com.dashboard.control.StatusController;
+import com.dashboard.domain.DeviceSnapshot;
+import com.dashboard.gateway.BluetoothGateway;
+import com.dashboard.gateway.SimpleJavaBluetoothGateway;
 
 public final class StatusForm extends JPanel {
     private final StatusController status;
@@ -44,21 +44,23 @@ public final class StatusForm extends JPanel {
                 : "Встроенный симулятор RSSI");
         add(values, BorderLayout.NORTH);
 
-        JSlider signal = new JSlider(-100, -35, -45);
-        signal.setMajorTickSpacing(15);
+        JPanel signalAdjustment = new JPanel(new BorderLayout(8, 4));
+        signalAdjustment.setBorder(BorderFactory.createTitledBorder(
+                "Смещение RSSI"));
+        JLabel adjustmentValue = new JLabel("Текущее смещение RSSI : 0 dB");
+        JSlider signal = new JSlider(-30, 30, 0);
+        signal.setMajorTickSpacing(10);
         signal.setMinorTickSpacing(5);
         signal.setPaintTicks(true);
         signal.setPaintLabels(true);
-        signal.setBorder(BorderFactory.createTitledBorder("Тестовый RSSI: переместите ползунок для проверки автоматизации"));
         signal.addChangeListener(event -> {
-            if (!signal.getValueIsAdjusting()) {
-                if (status.getStatus().getStatus() == ServiceStatus.ACTIVE) {
-                    bluetooth.onRssiUpdate(signal.getValue());
-                    refresh();
-                }
-            }
+            int adjustmentDb = signal.getValue();
+            service.setRssiAdjustmentDb(adjustmentDb);
+            adjustmentValue.setText("Текущее смещение RSSI : " + adjustmentDb + " dB");
         });
-        add(signal, BorderLayout.CENTER);
+        signalAdjustment.add(adjustmentValue, BorderLayout.NORTH);
+        signalAdjustment.add(signal, BorderLayout.CENTER);
+        add(signalAdjustment, BorderLayout.CENTER);
 
         Timer timer = new Timer(800, event -> refresh());
         timer.start();
@@ -69,8 +71,11 @@ public final class StatusForm extends JPanel {
         var state = status.getStatus();
         DeviceSnapshot snapshot = status.getSnapshot();
         serviceValue.setText(state.getStatus().name());
-        presenceValue.setText(snapshot.getRssi() == 0 ? "Ожидание сигнала" :
-                status.getPresence() == com.dashboard.domain.PresenceState.PRESENT ? "Рядом" : "Нет рядом");
+        presenceValue.setText(snapshot.getRssi() == 0 ? "Ожидание сигнала" : switch (status.getPresence()) {
+            case PRESENT -> "Рядом";
+            case TRANSITIONING -> "Между порогами";
+            case AWAY -> "Нет рядом";
+        });
         signalValue.setText(snapshot.getRssi() + " dBm");
         cameraValue.setText(snapshot.isWebcamEnabled() ? "Включена" : "Отключена");
         microphoneValue.setText(snapshot.isMicMuted() ? "Выключен" : "Включён");

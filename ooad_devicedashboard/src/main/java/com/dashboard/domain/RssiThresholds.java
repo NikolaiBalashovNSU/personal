@@ -17,7 +17,10 @@ public final class RssiThresholds {
     }
 
     public PresenceState compare(int smoothed) {
-        return isPresent(smoothed) ? PresenceState.PRESENT : PresenceState.AWAY;
+        if (isPresent(smoothed)) {
+            return PresenceState.PRESENT;
+        }
+        return isBelowCritical(smoothed) ? PresenceState.AWAY : PresenceState.TRANSITIONING;
     }
 
     public PresenceState compare(DeviceSnapshot snapshot) {

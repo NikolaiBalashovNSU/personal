@@ -2,6 +2,7 @@ package com.dashboard.automation;
 
 import com.dashboard.domain.LogEntry;
 import com.dashboard.domain.AudioDevice;
+import com.dashboard.domain.PresenceState;
 import com.dashboard.domain.RssiThresholds;
 import com.dashboard.gateway.IOSGateway;
 import com.dashboard.persistence.LogRepository;
@@ -20,7 +21,7 @@ public final class MicrophoneController implements IRssiListener {
     private final AudioDevice homeMicrophone;
     private AudioDevice awayMicrophone;
     private AudioDevice lastInput;
-    private Integer lastRssi;
+    private boolean away;
 
     public MicrophoneController(SettingsRepository settings, IOSGateway osGateway, LogRepository logs) {
         this.settings = settings;
@@ -32,11 +33,9 @@ public final class MicrophoneController implements IRssiListener {
     }
 
     public synchronized boolean handlePresence(int rssi) {
-        lastRssi = rssi;
         RssiThresholds thresholds = settings.load();
-        AudioDevice microphone = thresholds.isBelowCritical(rssi) && awayMicrophone != null
-                ? awayMicrophone
-                : homeMicrophone;
+        updatePresence(thresholds.compare(rssi));
+        AudioDevice microphone = away && awayMicrophone != null ? awayMicrophone : homeMicrophone;
         return selectMicrophone(microphone);
     }
 
@@ -44,9 +43,7 @@ public final class MicrophoneController implements IRssiListener {
         if (microphone == null) {
             throw new IllegalArgumentException("Away microphone is required");
         }
-        RssiThresholds thresholds = settings.load();
-        if (lastRssi != null && thresholds.isBelowCritical(lastRssi)
-                && !selectMicrophone(microphone)) {
+        if (away && !selectMicrophone(microphone)) {
             return false;
         }
         settings.saveAwayMicrophone(microphone);
@@ -78,6 +75,14 @@ public final class MicrophoneController implements IRssiListener {
         lastInput = microphone;
         logs.save(LogEntry.create("Выбран входной микрофон: " + microphone.name() + "."));
         return true;
+    }
+
+    private void updatePresence(PresenceState presence) {
+        if (presence == PresenceState.AWAY) {
+            away = true;
+        } else if (presence == PresenceState.PRESENT) {
+            away = false;
+        }
     }
 
     @Override
